@@ -59,6 +59,9 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define B1_Pin GPIO_PIN_13
+#define B1_GPIO_Port GPIOC
+#define B1_EXTI_IRQn EXTI15_10_IRQn
 #define ADC_IN_Pin GPIO_PIN_0
 #define ADC_IN_GPIO_Port GPIOA
 #define ADC_FB_Pin GPIO_PIN_1
@@ -69,6 +72,10 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
 #define USART_RX_GPIO_Port GPIOA
 #define LD2_Pin GPIO_PIN_5
 #define LD2_GPIO_Port GPIOA
+#define MARK_SMP_Pin GPIO_PIN_0
+#define MARK_SMP_GPIO_Port GPIOB
+#define MARK_BLK_Pin GPIO_PIN_10
+#define MARK_BLK_GPIO_Port GPIOB
 #define PWM_OUT_Pin GPIO_PIN_8
 #define PWM_OUT_GPIO_Port GPIOA
 #define TMS_Pin GPIO_PIN_13

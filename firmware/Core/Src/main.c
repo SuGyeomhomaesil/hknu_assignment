@@ -42,6 +42,8 @@ typedef struct {
   uint16_t min0, max0;                       /* CH0 최소/최대: 입력 파형 진폭 확인용 */
   uint32_t seq;                              /* 블록 번호 (100ms 마다 +1) */
 } adc_block_t;
+
+typedef enum { MODE_AUTO = 0, MODE_MANUAL = 1 } ctrl_mode_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -54,6 +56,8 @@ typedef struct {
 #define ADC_BUF_LEN     (N_CH * N_SCAN_HALF * 2U)   /* 2ch x 100 x 2(절반) = 400 half-word */
 #define ADC_FULL        4095U
 #define VDDA_MV         3300U
+
+#define BTN_DEBOUNCE_MS 200U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -76,6 +80,8 @@ static uint32_t reset_csr;                   /* 부팅 시 RCC->CSR 사본 (리�
 static uint16_t adc_buf[ADC_BUF_LEN];        /* [ch0, ch1, ch0, ch1, ...] 인터리브, DMA 원형 */
 static volatile adc_block_t blk;             /* DMA 콜백이 채우고 main 이 읽는다 */
 static volatile uint8_t blk_ready;           /* 새 블록 도착 플래그 */
+static volatile ctrl_mode_t mode = MODE_AUTO; /* B1 으로 전환 */
+static volatile uint8_t mode_changed;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -125,6 +131,7 @@ static void process_half(const uint16_t *p)
   blk.max0 = mx;
   blk.seq++;
   blk_ready = 1;
+  HAL_GPIO_TogglePin(MARK_BLK_GPIO_Port, MARK_BLK_Pin);   /* PB10: 100ms 마다 토글 -> 5Hz 구형파 */
 }
 
 static const char *reset_cause_str(uint32_t csr)
@@ -147,7 +154,7 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
   adc_block_t b;
-  uint32_t led_tick = 0;
+  uint32_t led_tick = 0, led_period;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -192,7 +199,8 @@ int main(void)
    * TIM3 를 먼저 켜면 DMA 준비 전에 변환이 시작돼 첫 샘플이 버려질 수 있다 */
   if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK) Error_Handler();
   if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, ADC_BUF_LEN) != HAL_OK) Error_Handler();
-  if (HAL_TIM_Base_Start(&htim3) != HAL_OK) Error_Handler();
+  /* TIM3 업데이트 인터럽트(DIER.UIE = 1)도 켠다: 샘플링 시점마다 PB0 토글 (AD2 로 1kHz 확인용) */
+  if (HAL_TIM_Base_Start_IT(&htim3) != HAL_OK) Error_Handler();
   uart_printf("ADC: TIM3 TRGO %lu Hz, %lu ch scan, DMA buf %lu\r\n",
               (unsigned long)(2U * HAL_RCC_GetPCLK1Freq() / (htim3.Init.Prescaler + 1U) / (htim3.Init.Period + 1U)),
               (unsigned long)N_CH, (unsigned long)ADC_BUF_LEN);
@@ -218,7 +226,14 @@ int main(void)
                     (unsigned long)adc_to_mv(b.min0), (unsigned long)adc_to_mv(b.max0));
     }
 
-    if (HAL_GetTick() - led_tick >= 500U) {  /* LD2 1Hz 점멸 = 메인 루프 동작 표시 */
+    if (mode_changed) {
+      mode_changed = 0;
+      uart_printf("mode -> %s\r\n", mode == MODE_AUTO ? "AUTO" : "MANUAL");
+    }
+
+    /* LD2: AUTO 1Hz 점멸, MANUAL 4Hz 점멸 */
+    led_period = (mode == MODE_AUTO) ? 500U : 125U;
+    if (HAL_GetTick() - led_tick >= led_period) {
       led_tick = HAL_GetTick();
       HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
     }
@@ -529,6 +544,15 @@ static void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
 
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOB, MARK_SMP_Pin|MARK_BLK_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin : B1_Pin */
+  GPIO_InitStruct.Pin = B1_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(B1_GPIO_Port, &GPIO_InitStruct);
+
   /*Configure GPIO pin : LD2_Pin */
   GPIO_InitStruct.Pin = LD2_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
@@ -536,8 +560,20 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(LD2_GPIO_Port, &GPIO_InitStruct);
 
-  /* USER CODE BEGIN MX_GPIO_Init_2 */
+  /*Configure GPIO pins : MARK_SMP_Pin MARK_BLK_Pin */
+  GPIO_InitStruct.Pin = MARK_SMP_Pin|MARK_BLK_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
+  /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI15_10_IRQn, 3, 0);
+  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+
+  /* USER CODE BEGIN MX_GPIO_Init_2 */
+  /* PB0 (MARK_SMP), PB10 (MARK_BLK): GPIOB->CRL/CRH MODE = 11 (50MHz), CNF = 00 (push-pull)
+   * PC13 (B1, 보드 풀업, 눌림 = Low): AFIO->EXTICR4.EXTI13 = 0010 (PC), EXTI->FTSR.TR13 = 1, IMR.MR13 = 1 */
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
@@ -545,6 +581,29 @@ static void MX_GPIO_Init(void)
 /* ------------------------------------------------------------------------- */
 /* HAL 콜백 (ISR 아님: DMA1_Channel1_IRQHandler -> HAL_DMA_IRQHandler 가 호출)    */
 /* ------------------------------------------------------------------------- */
+/* TIM3 업데이트 = ADC 트리거 시점. 1ms 마다 PB0 토글 -> 500Hz 구형파 (엣지 간격 = 샘플링 주기 1ms)
+ * TIM3_IRQHandler -> HAL_TIM_IRQHandler -> 이 콜백. 우선순위 0 으로 지터 최소화 */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim->Instance == TIM3) {
+    MARK_SMP_GPIO_Port->ODR ^= MARK_SMP_Pin;
+  }
+}
+
+/* B1(PC13) 눌림: AUTO <-> MANUAL. EXTI15_10_IRQHandler -> HAL_GPIO_EXTI_IRQHandler -> 이 콜백
+ * 기계식 버튼 채터링을 시간 기준(200ms)으로 거른다 */
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+  static uint32_t last;
+  if (GPIO_Pin == B1_Pin) {
+    uint32_t now = HAL_GetTick();
+    if (now - last < BTN_DEBOUNCE_MS) return;
+    last = now;
+    mode = (mode == MODE_AUTO) ? MODE_MANUAL : MODE_AUTO;
+    mode_changed = 1;
+  }
+}
+
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)   /* 앞 절반 완료 (DMA 는 뒤 절반에 쓰는 중) */
 {
   if (hadc->Instance == ADC1) process_half(&adc_buf[0]);
