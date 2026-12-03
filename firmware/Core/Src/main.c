@@ -58,6 +58,8 @@ typedef enum { MODE_AUTO = 0, MODE_MANUAL = 1 } ctrl_mode_t;
 #define VDDA_MV         3300U
 
 #define BTN_DEBOUNCE_MS 200U
+#define TX_BUF_LEN      128U
+#define DUTY_STEP_CCR   (PWM_PERIOD / 10U)   /* '+'/'-' 한 번에 10% (360 카운트) */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -73,6 +75,7 @@ TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 
 UART_HandleTypeDef huart2;
+DMA_HandleTypeDef hdma_usart2_tx;
 
 /* USER CODE BEGIN PV */
 static uint32_t reset_csr;                   /* 부팅 시 RCC->CSR 사본 (리셋 원인) */
@@ -83,6 +86,12 @@ static volatile uint8_t blk_ready;           /* 새 블록 도착 플래그 */
 static volatile ctrl_mode_t mode = MODE_AUTO; /* B1 으로 전환 */
 static volatile uint8_t mode_changed;
 static volatile uint16_t manual_ccr = PWM_PERIOD / 2U;  /* MANUAL 모드 듀티 (기본 50%) */
+
+static char tx_buf[TX_BUF_LEN];              /* DMA 전송 중에는 바꾸면 안 되므로 전용 버퍼 */
+static volatile uint8_t tx_busy;             /* HAL_UART_Transmit_DMA ~ TxCpltCallback 사이 1 */
+static uint32_t tx_drop;                     /* 이전 전송이 안 끝나 버린 텔레메트리 줄 수 */
+static uint8_t rx_byte;                      /* USART2 RX 인터럽트 1바이트 수신 */
+static volatile char rx_cmd;                 /* main 루프가 처리할 명령 문자 (0 = 없음) */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -99,10 +108,13 @@ static void MX_USART2_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* 블로킹 printf: 부팅 메시지 등 드물게 쓰는 출력용. 115200bps 에서 1문자 = 10bit = 86.8us */
+/* 블로킹 printf: 부팅 메시지, 명령 응답 등 드물게 쓰는 출력용. 115200bps 에서 1문자 = 10bit = 86.8us
+ * DMA 텔레메트리가 전송 중이면(gState != READY) 끝날 때까지 최대 20ms 기다린 뒤 보낸다 */
 static void uart_printf(const char *fmt, ...)
 {
   char buf[128];
+  uint32_t t0 = HAL_GetTick();
+  while (huart2.gState != HAL_UART_STATE_READY && HAL_GetTick() - t0 < 20U) { }
   va_list ap;
   va_start(ap, fmt);
   int n = vsnprintf(buf, sizeof buf, fmt, ap);
@@ -157,6 +169,40 @@ static int format_telemetry(char *buf, size_t len, const adc_block_t *b, uint32_
                   (unsigned long)ccr, (long)((int32_t)ch1 - fb_exp));
 }
 
+static void print_help(void)
+{
+  uart_printf("cmd: a=AUTO m=MANUAL +/-=duty 10%% 0..9=duty x10%% s=status ?=help\r\n");
+}
+
+/* UART 1문자 명령 처리 (main 문맥) */
+static void handle_cmd(char c)
+{
+  switch (c) {
+  case 'a': case 'A': mode = MODE_AUTO;   mode_changed = 1; break;
+  case 'm': case 'M': mode = MODE_MANUAL; mode_changed = 1; break;
+  case '+':
+    manual_ccr = (manual_ccr + DUTY_STEP_CCR > PWM_ARR) ? PWM_ARR : manual_ccr + DUTY_STEP_CCR;
+    uart_printf("manual ccr=%u\r\n", manual_ccr);
+    break;
+  case '-':
+    manual_ccr = (manual_ccr < DUTY_STEP_CCR) ? 0 : manual_ccr - DUTY_STEP_CCR;
+    uart_printf("manual ccr=%u\r\n", manual_ccr);
+    break;
+  case 's': case 'S':
+    uart_printf("status: mode=%s manual_ccr=%u tx_drop=%lu\r\n",
+                mode == MODE_AUTO ? "AUTO" : "MANUAL", manual_ccr, (unsigned long)tx_drop);
+    break;
+  case '?': print_help(); break;
+  default:
+    if (c >= '0' && c <= '9') {              /* '5' -> 50% */
+      manual_ccr = (uint16_t)((c - '0') * DUTY_STEP_CCR);
+      if (mode != MODE_MANUAL) { mode = MODE_MANUAL; mode_changed = 1; }
+      uart_printf("manual ccr=%u\r\n", manual_ccr);
+    }
+    break;
+  }
+}
+
 static const char *reset_cause_str(uint32_t csr)
 {
   if (csr & RCC_CSR_IWDGRSTF) return "IWDG";
@@ -179,7 +225,6 @@ int main(void)
   adc_block_t b;
   uint32_t led_tick = 0, led_period;
   uint32_t ccr;
-  char line[128];
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -229,6 +274,10 @@ int main(void)
   uart_printf("ADC: TIM3 TRGO %lu Hz, %lu ch scan, DMA buf %lu\r\n",
               (unsigned long)(2U * HAL_RCC_GetPCLK1Freq() / (htim3.Init.Prescaler + 1U) / (htim3.Init.Period + 1U)),
               (unsigned long)N_CH, (unsigned long)ADC_BUF_LEN);
+  print_help();
+
+  /* 명령 수신: USART2->CR1.RXNEIE = 1, 1바이트 받을 때마다 HAL_UART_RxCpltCallback */
+  if (HAL_UART_Receive_IT(&huart2, &rx_byte, 1) != HAL_OK) Error_Handler();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -249,9 +298,24 @@ int main(void)
       if (ccr > PWM_ARR) ccr = PWM_ARR;
       __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, ccr);     /* TIM1->CCR1, OC1PE = 1 이라 다음 PWM 주기부터 반영 */
 
-      /* 100ms 마다 텔레메트리 (약 90자 x 86.8us = 7.8ms, 블로킹) */
-      int n = format_telemetry(line, sizeof line, &b, ccr);
-      if (n > 0) HAL_UART_Transmit(&huart2, (uint8_t *)line, (uint16_t)n, 50);
+      /* 100ms 마다 텔레메트리. DMA1 CH7 이 전송하므로 CPU 는 기다리지 않는다
+       * (약 90자 x 86.8us = 7.8ms 동안 블로킹하던 것을 제거). 이전 전송이 남아 있으면 이번 줄은 버린다 */
+      if (!tx_busy && huart2.gState == HAL_UART_STATE_READY) {
+        int n = format_telemetry(tx_buf, sizeof tx_buf, &b, ccr);
+        if (n > (int)sizeof tx_buf - 1) n = sizeof tx_buf - 1;
+        if (n > 0) {
+          tx_busy = 1;
+          if (HAL_UART_Transmit_DMA(&huart2, (uint8_t *)tx_buf, (uint16_t)n) != HAL_OK) tx_busy = 0;
+        }
+      } else {
+        tx_drop++;
+      }
+    }
+
+    if (rx_cmd) {
+      char c = rx_cmd;
+      rx_cmd = 0;
+      handle_cmd(c);
     }
 
     if (mode_changed) {
@@ -529,7 +593,8 @@ static void MX_USART2_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART2_Init 2 */
-  /* USART2 (APB1 = 36MHz): USARTDIV = 36e6 / (16 x 115200) = 19.53 -> BRR = 0x0138 (19 + 8/16 = 19.5)
+  /* TX 는 DMA1_Channel7 (USART2_TX 고정 배정), CR3.DMAT = 1 은 HAL_UART_Transmit_DMA() 가 켠다
+   * USART2 (APB1 = 36MHz): USARTDIV = 36e6 / (16 x 115200) = 19.53 -> BRR = 0x0138 (19 + 8/16 = 19.5)
    *   실제 보율 = 36e6 / (16 x 19.5) = 115385 bps (+0.16%).  CR1.M = 0 (8bit), PCE = 0, CR2.STOP = 00 -> 8N1 */
   /* USER CODE END USART2_Init 2 */
 
@@ -548,6 +613,9 @@ static void MX_DMA_Init(void)
   /* DMA1_Channel1_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 1, 0);
   HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
+  /* DMA1_Channel7_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Channel7_IRQn, 2, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Channel7_IRQn);
 
 }
 
@@ -629,6 +697,30 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     last = now;
     mode = (mode == MODE_AUTO) ? MODE_MANUAL : MODE_AUTO;
     mode_changed = 1;
+  }
+}
+
+/* DMA 가 마지막 바이트를 넘기고 USART TC 까지 끝남 (USART2_IRQHandler -> HAL_UART_IRQHandler -> 이 콜백) */
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2) tx_busy = 0;
+}
+
+/* 명령 1바이트 수신 -> main 에 넘기고 다음 바이트 수신을 다시 건다 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2) {
+    rx_cmd = (char)rx_byte;
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+  }
+}
+
+/* 오버런(ORE)·프레이밍 오류 등: HAL 이 수신을 멈추므로 다시 건다 */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2) {
+    tx_busy = (huart->gState == HAL_UART_STATE_READY) ? 0 : tx_busy;
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
   }
 }
 
