@@ -82,6 +82,7 @@ static volatile adc_block_t blk;             /* DMA 콜백이 채우고 main 이
 static volatile uint8_t blk_ready;           /* 새 블록 도착 플래그 */
 static volatile ctrl_mode_t mode = MODE_AUTO; /* B1 으로 전환 */
 static volatile uint8_t mode_changed;
+static volatile uint16_t manual_ccr = PWM_PERIOD / 2U;  /* MANUAL 모드 듀티 (기본 50%) */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -134,6 +135,28 @@ static void process_half(const uint16_t *p)
   HAL_GPIO_TogglePin(MARK_BLK_GPIO_Port, MARK_BLK_Pin);   /* PB10: 100ms 마다 토글 -> 5Hz 구형파 */
 }
 
+/* AUTO: ADC 12bit(0..4095) -> CCR(0..3599) 선형 사상. CCR = avg x 3600 / 4096
+ * 4095 -> 3599 (99.97%), 2048 -> 1800 (50%), 0 -> 0 (0%) */
+static inline uint32_t adc_to_ccr(uint32_t raw) { return raw * PWM_PERIOD / (ADC_FULL + 1U); }
+
+/* 텔레메트리 한 줄 (CSV 형 key=value). mV, 듀티는 0.1% 단위 정수 연산 (FPU 없음, printf 실수 미사용) */
+static int format_telemetry(char *buf, size_t len, const adc_block_t *b, uint32_t ccr)
+{
+  uint32_t t_ds   = b->seq;                                  /* 블록 1개 = 0.1s */
+  uint32_t ch0    = adc_to_mv(b->avg[0]);
+  uint32_t ch1    = adc_to_mv(b->avg[1]);
+  uint32_t duty_x10 = ccr * 1000U / PWM_PERIOD;              /* 0.1% 단위 */
+  int32_t  fb_exp = (int32_t)(ccr * VDDA_MV / PWM_PERIOD);   /* RC 평균 기대값 = D x 3.3V */
+  return snprintf(buf, len,
+                  "t=%lu.%lu,mode=%c,ch0=%lu,ch1=%lu,min0=%lu,max0=%lu,duty=%lu.%lu,ccr=%lu,fb_err=%ld\r\n",
+                  (unsigned long)(t_ds / 10U), (unsigned long)(t_ds % 10U),
+                  mode == MODE_AUTO ? 'A' : 'M',
+                  (unsigned long)ch0, (unsigned long)ch1,
+                  (unsigned long)adc_to_mv(b->min0), (unsigned long)adc_to_mv(b->max0),
+                  (unsigned long)(duty_x10 / 10U), (unsigned long)(duty_x10 % 10U),
+                  (unsigned long)ccr, (long)((int32_t)ch1 - fb_exp));
+}
+
 static const char *reset_cause_str(uint32_t csr)
 {
   if (csr & RCC_CSR_IWDGRSTF) return "IWDG";
@@ -155,6 +178,8 @@ int main(void)
   /* USER CODE BEGIN 1 */
   adc_block_t b;
   uint32_t led_tick = 0, led_period;
+  uint32_t ccr;
+  char line[128];
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -219,11 +244,14 @@ int main(void)
       blk_ready = 0;
       __enable_irq();
 
-      if (b.seq % 10U == 0U)                 /* 1초에 한 번 */
-        uart_printf("blk=%lu ch0=%lu mV ch1=%lu mV min0=%lu max0=%lu\r\n",
-                    (unsigned long)b.seq,
-                    (unsigned long)adc_to_mv(b.avg[0]), (unsigned long)adc_to_mv(b.avg[1]),
-                    (unsigned long)adc_to_mv(b.min0), (unsigned long)adc_to_mv(b.max0));
+      /* 연계: ADC 평균 -> PWM 듀티 (AUTO) 또는 UART/버튼으로 정한 값 (MANUAL) */
+      ccr = (mode == MODE_AUTO) ? adc_to_ccr(b.avg[0]) : manual_ccr;
+      if (ccr > PWM_ARR) ccr = PWM_ARR;
+      __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, ccr);     /* TIM1->CCR1, OC1PE = 1 이라 다음 PWM 주기부터 반영 */
+
+      /* 100ms 마다 텔레메트리 (약 90자 x 86.8us = 7.8ms, 블로킹) */
+      int n = format_telemetry(line, sizeof line, &b, ccr);
+      if (n > 0) HAL_UART_Transmit(&huart2, (uint8_t *)line, (uint16_t)n, 50);
     }
 
     if (mode_changed) {
