@@ -1,0 +1,37 @@
+# PlatformIO / CubeIDE 빌드 산출물
+.pio/
+Debug/
+Release/
+.vscode/
+.metadata/
+Drivers/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.su
+*.cyclo
+
+# CubeMX 백업, 개인 경로가 들어갈 수 있는 IDE 설정
+Project Backups/
+*.launch
+.settings/
+
+# Proteus 백업·임시 파일 (.pdsprj 는 올린다)
+*.pdsbak
+*.pdsprj.*.workspace
+*.workspace
+Last Loaded *.pdsbak
+
+# 보고서·동영상은 저장소에 올리지 않는다
+*.pdf
+*.mp4
+*.mov
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
