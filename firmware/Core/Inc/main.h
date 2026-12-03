@@ -59,6 +59,10 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define ADC_IN_Pin GPIO_PIN_0
+#define ADC_IN_GPIO_Port GPIOA
+#define ADC_FB_Pin GPIO_PIN_1
+#define ADC_FB_GPIO_Port GPIOA
 #define USART_TX_Pin GPIO_PIN_2
 #define USART_TX_GPIO_Port GPIOA
 #define USART_RX_Pin GPIO_PIN_3
