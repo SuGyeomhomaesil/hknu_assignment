@@ -30,7 +30,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -49,21 +51,44 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-
+static uint32_t reset_csr;                   /* 부팅 시 RCC->CSR 사본 (리셋 원인) */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* 블로킹 printf: 부팅 메시지 등 드물게 쓰는 출력용. 115200bps 에서 1문자 = 10bit = 86.8us */
+static void uart_printf(const char *fmt, ...)
+{
+  char buf[128];
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(buf, sizeof buf, fmt, ap);
+  va_end(ap);
+  if (n < 0) return;
+  if (n > (int)sizeof buf - 1) n = sizeof buf - 1;
+  HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)n, 100);
+}
 
+static const char *reset_cause_str(uint32_t csr)
+{
+  if (csr & RCC_CSR_IWDGRSTF) return "IWDG";
+  if (csr & RCC_CSR_WWDGRSTF) return "WWDG";
+  if (csr & RCC_CSR_SFTRSTF)  return "SOFTWARE";
+  if (csr & RCC_CSR_PORRSTF)  return "POWER-ON";
+  if (csr & RCC_CSR_PINRSTF)  return "NRST PIN";
+  return "UNKNOWN";
+}
 /* USER CODE END 0 */
 
 /**
@@ -83,7 +108,8 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+  reset_csr = RCC->CSR;                      /* 리셋 원인 플래그 보관 후 지운다 (RCC->CSR.RMVF = 1) */
+  __HAL_RCC_CLEAR_RESET_FLAGS();
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -95,8 +121,14 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-
+  uart_printf("\r\n=== ADC-PWM-UART controller ===\r\n");
+  uart_printf("reset cause: %s (CSR=0x%08lX)\r\n", reset_cause_str(reset_csr), (unsigned long)reset_csr);
+  uart_printf("SYSCLK=%lu Hz, PCLK1=%lu Hz, PCLK2=%lu Hz\r\n",
+              (unsigned long)HAL_RCC_GetSysClockFreq(),
+              (unsigned long)HAL_RCC_GetPCLK1Freq(),
+              (unsigned long)HAL_RCC_GetPCLK2Freq());
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -109,6 +141,8 @@ int main(void)
     /* 클럭 확인용: 72MHz 설정이 맞으면 LD2 가 정확히 1Hz(0.5s 켜짐/0.5s 꺼짐)로 깜박인다 */
     HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
     HAL_Delay(500);
+    if (HAL_GPIO_ReadPin(LD2_GPIO_Port, LD2_Pin) == GPIO_PIN_SET)
+      uart_printf("alive t=%lu ms\r\n", (unsigned long)HAL_GetTick());
   }
   /* USER CODE END 3 */
 }
@@ -150,6 +184,40 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief USART2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART2_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART2_Init 0 */
+
+  /* USER CODE END USART2_Init 0 */
+
+  /* USER CODE BEGIN USART2_Init 1 */
+
+  /* USER CODE END USART2_Init 1 */
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 115200;
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART2_Init 2 */
+  /* USART2 (APB1 = 36MHz): USARTDIV = 36e6 / (16 x 115200) = 19.53 -> BRR = 0x0138 (19 + 8/16 = 19.5)
+   *   실제 보율 = 36e6 / (16 x 19.5) = 115385 bps (+0.16%).  CR1.M = 0 (8bit), PCE = 0, CR2.STOP = 00 -> 8N1 */
+  /* USER CODE END USART2_Init 2 */
+
 }
 
 /**
