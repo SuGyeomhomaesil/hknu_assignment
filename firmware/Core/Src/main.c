@@ -71,6 +71,8 @@ typedef enum { MODE_AUTO = 0, MODE_MANUAL = 1 } ctrl_mode_t;
 ADC_HandleTypeDef hadc1;
 DMA_HandleTypeDef hdma_adc1;
 
+IWDG_HandleTypeDef hiwdg;
+
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 
@@ -92,6 +94,7 @@ static volatile uint8_t tx_busy;             /* HAL_UART_Transmit_DMA ~ TxCpltCa
 static uint32_t tx_drop;                     /* 이전 전송이 안 끝나 버린 텔레메트리 줄 수 */
 static uint8_t rx_byte;                      /* USART2 RX 인터럽트 1바이트 수신 */
 static volatile char rx_cmd;                 /* main 루프가 처리할 명령 문자 (0 = 없음) */
+static volatile uint8_t wdt_test;            /* 1 이면 IWDG 리프레시를 멈춰 리셋을 일부러 일으킨다 */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -102,6 +105,7 @@ static void MX_ADC1_Init(void);
 static void MX_TIM1_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_IWDG_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -144,7 +148,8 @@ static void process_half(const uint16_t *p)
   blk.max0 = mx;
   blk.seq++;
   blk_ready = 1;
-  HAL_GPIO_TogglePin(MARK_BLK_GPIO_Port, MARK_BLK_Pin);   /* PB10: 100ms 마다 토글 -> 5Hz 구형파 */
+  if (!wdt_test)                                          /* IWDG 시험 중에는 main 이 PB10 을 High 로 고정 */
+    HAL_GPIO_TogglePin(MARK_BLK_GPIO_Port, MARK_BLK_Pin); /* PB10: 100ms 마다 토글 -> 5Hz 구형파 */
 }
 
 /* AUTO: ADC 12bit(0..4095) -> CCR(0..3599) 선형 사상. CCR = avg x 3600 / 4096
@@ -171,7 +176,7 @@ static int format_telemetry(char *buf, size_t len, const adc_block_t *b, uint32_
 
 static void print_help(void)
 {
-  uart_printf("cmd: a=AUTO m=MANUAL +/-=duty 10%% 0..9=duty x10%% s=status ?=help\r\n");
+  uart_printf("cmd: a=AUTO m=MANUAL +/-=duty 10%% 0..9=duty x10%% s=status w=IWDG test ?=help\r\n");
 }
 
 /* UART 1문자 명령 처리 (main 문맥) */
@@ -191,6 +196,12 @@ static void handle_cmd(char c)
   case 's': case 'S':
     uart_printf("status: mode=%s manual_ccr=%u tx_drop=%lu\r\n",
                 mode == MODE_AUTO ? "AUTO" : "MANUAL", manual_ccr, (unsigned long)tx_drop);
+    break;
+  case 'w': case 'W':
+    /* 고장 주입: 리프레시를 멈춘다 -> 약 0.5s (LSI 편차 0.33~0.67s) 뒤 IWDG 리셋 -> 부팅 메시지 "reset cause: IWDG"
+     * 리셋 직전 시각을 남기려고 PB10 을 High 로 고정 -> AD2 로 PB10 High 시작 ~ PB0 마커 끊김 까지 = 타임아웃 */
+    wdt_test = 1;
+    uart_printf("IWDG test: refresh stopped at t=%lu ms\r\n", (unsigned long)HAL_GetTick());
     break;
   case '?': print_help(); break;
   default:
@@ -241,7 +252,7 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-
+  __HAL_DBGMCU_FREEZE_IWDG();                /* DBGMCU->CR.DBG_IWDG_STOP = 1: 디버거로 멈췄을 때 리셋되지 않게 */
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -251,6 +262,7 @@ int main(void)
   MX_TIM1_Init();
   MX_TIM3_Init();
   MX_USART2_UART_Init();
+  MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
   uart_printf("\r\n=== ADC-PWM-UART controller ===\r\n");
   uart_printf("reset cause: %s (CSR=0x%08lX)\r\n", reset_cause_str(reset_csr), (unsigned long)reset_csr);
@@ -298,6 +310,10 @@ int main(void)
       if (ccr > PWM_ARR) ccr = PWM_ARR;
       __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, ccr);     /* TIM1->CCR1, OC1PE = 1 이라 다음 PWM 주기부터 반영 */
 
+      /* IWDG 리프레시는 "새 ADC 블록이 실제로 도착했을 때"만 한다 (IWDG->KR = 0xAAAA).
+       * TIM3 트리거, ADC 변환, DMA 전송, DMA 인터럽트, main 루프 중 하나라도 멈추면 블록이 안 와서 0.5s 뒤 리셋된다 */
+      if (!wdt_test) HAL_IWDG_Refresh(&hiwdg);
+
       /* 100ms 마다 텔레메트리. DMA1 CH7 이 전송하므로 CPU 는 기다리지 않는다
        * (약 90자 x 86.8us = 7.8ms 동안 블로킹하던 것을 제거). 이전 전송이 남아 있으면 이번 줄은 버린다 */
       if (!tx_busy && huart2.gState == HAL_UART_STATE_READY) {
@@ -323,7 +339,12 @@ int main(void)
       uart_printf("mode -> %s\r\n", mode == MODE_AUTO ? "AUTO" : "MANUAL");
     }
 
-    /* LD2: AUTO 1Hz 점멸, MANUAL 4Hz 점멸 */
+    /* LD2: AUTO 1Hz 점멸, MANUAL 4Hz 점멸, IWDG 시험 중 계속 켜짐 */
+    if (wdt_test) {
+      HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
+      HAL_GPIO_WritePin(MARK_BLK_GPIO_Port, MARK_BLK_Pin, GPIO_PIN_SET);
+      continue;
+    }
     led_period = (mode == MODE_AUTO) ? 500U : 125U;
     if (HAL_GetTick() - led_tick >= led_period) {
       led_tick = HAL_GetTick();
@@ -436,6 +457,37 @@ static void MX_ADC1_Init(void)
    * ADC1->SQR1.L = 0001 (2변환), SQR3.SQ1 = 0, SQ2 = 1, SMPR2.SMP0 = SMP1 = 101 (55.5 cycles)
    * CR2.DMA = 1 은 HAL_ADC_Start_DMA() 가 설정 */
   /* USER CODE END ADC1_Init 2 */
+
+}
+
+/**
+  * @brief IWDG Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_IWDG_Init(void)
+{
+
+  /* USER CODE BEGIN IWDG_Init 0 */
+
+  /* USER CODE END IWDG_Init 0 */
+
+  /* USER CODE BEGIN IWDG_Init 1 */
+
+  /* USER CODE END IWDG_Init 1 */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_32;
+  hiwdg.Init.Reload = 624;
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN IWDG_Init 2 */
+  /* IWDG (LSI 공칭 40kHz, 실제 30~60kHz): t = 4 x 2^PR x (RLR+1) / f_LSI = 32 x 625 / 40000 = 0.5s (0.33~0.67s)
+   *   IWDG->KR = 0xCCCC (시작, LSI 자동 ON), 0x5555 (PR/RLR 쓰기 허용), IWDG->PR = 011 (/32), IWDG->RLR = 624
+   *   리프레시 주기 100ms (ADC 블록) 는 최소 타임아웃 0.33s 의 1/3 이하 -> 정상 동작 중에는 리셋되지 않는다
+   *   HAL_IWDG_Init() 은 호출 즉시 워치독을 시작하므로, 초기화 순서상 마지막에 둔다 (첫 블록은 시작 후 100ms 에 도착) */
+  /* USER CODE END IWDG_Init 2 */
 
 }
 
