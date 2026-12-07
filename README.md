@@ -28,7 +28,7 @@ PA1 ← RC ─────┘        (PB0 마커)   (PB10 마커)      ├→ IW
 
 1. TIM3가 1 ms마다 ADC1을 트리거해 CH0(입력)과 CH1(PWM 되읽기)을 변환하고, DMA가 CPU 없이 원형 버퍼에 쌓는다.
 2. 100 ms(100 샘플)마다 DMA 콜백이 평균·최소·최대를 계산한다.
-3. **AUTO 모드**에서는 CH0 평균에 비례해 PWM 듀티가 바뀐다(0 V → 0 %, 1.65 V → 50 %, 3.3 V → 100 %). **MANUAL 모드**에서는 PC에서 보낸 명령으로 듀티를 정한다.
+3. **AUTO 모드**에서는 CH0 평균에 비례해 PWM 듀티가 바뀐다(0 V → 0 %, 1.65 V → 50 %, 3.3 V → 99.97 %: CCR 최대 3599, 텔레메트리 `duty=99.9`). **MANUAL 모드**에서는 PC에서 보낸 명령으로 듀티를 정한다.
 4. PWM은 RC 필터를 거쳐 CH1로 돌아오고, 실제 평균 전압과 기대값(D × 3.3 V)의 차이를 `fb_err`로 보고한다.
 5. 매 블록마다 텔레메트리 한 줄을 DMA로 USART2에 보낸다.
    `t=12.3,mode=A,ch0=1650,ch1=1648,min0=650,max0=2650,duty=50.0,ccr=1800,fb_err=-2` (mV, %)
@@ -61,6 +61,12 @@ PA1 ← RC ─────┘        (PB0 마커)   (PB10 마커)      ├→ IW
 ## 빌드
 
 VS Code + PlatformIO에서 `firmware/`를 열고 Build / Upload. 결과물은 `firmware/.pio/build/nucleo_f103rb/firmware.elf`(Proteus에도 같은 파일을 넣는다). CubeMX로 다시 생성할 때는 `AdcPwmUart.ioc`를 열고 Generate한다.
+
+## 알려진 한계
+
+- 최대 듀티(CCR 3599 = 99.97 %)의 Low 펄스는 약 14 ns라 AD2(샘플 간격 10 ns)로는 측정할 수 없다. 터미널 값으로만 확인한다.
+- A0(PA0)에 입력을 연결하지 않거나 점퍼가 헐거우면 핀이 떠서 `ch0`이 약 1.7 V(≈1737 mV) 근처에 머문다. AUTO 모드 시험 전 `ch0`이 입력을 따라가는지 먼저 확인한다(디버깅 기록 건 6).
+- USART2(PA2/PA3)는 ST-LINK 가상 COM 포트에 연결되어 있고 Arduino D0/D1에는 기본 상태로 연결되어 있지 않다. AD2로 볼 때는 CN10-35(PA2) 또는 CN3 RX 핀을 쓴다.
 
 ## 시뮬레이션과 실보드
 
