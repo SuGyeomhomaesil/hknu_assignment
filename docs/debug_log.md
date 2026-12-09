@@ -110,3 +110,19 @@ AD2로 확인한 건은 그림 번호와 측정 조건(시간축, 전압축, 채
 4. **UART**: 글자가 깨지거나 줄이 빠짐. AD2 UART 디코더로 비트 폭(8.67 µs)을 확인한다.
 5. **IWDG**: `w` 명령 후 리셋까지 시간이 0.5 s와 다름. PB0·PB10을 로직 분석기로 동시에 본다.
 6. **ADC**: RC 연결 후 `fb_err`가 큼. AD2 스코프로 PA0·PA1 전압과 텔레메트리 값을 비교한다.
+
+---
+
+## Proteus 시뮬레이션 디버깅
+
+## 건 P1. Proteus에서 MCU가 아무것도 출력하지 않음 (HSE 바이패스 기동 실패)
+
+| 항목 | 내용 |
+|---|---|
+| 날짜 / 환경 | 2026-12-09 / Proteus 8.13, STM32F103C8 모델(교수님 예제 `03_ADC/04_ADC_DMA_TimTrigger` 회로), Program File = 실보드용 `firmware.elf`, Crystal Frequency 8 MHz |
+| 증상 | 시뮬레이션을 시작해도 가상 터미널에 부팅 메시지가 없고, PA8(PWM)·PB0·PB10·PA5가 모두 평탄했다. |
+| 가설 | (a) Program File 경로가 틀려 펌웨어가 안 올라갔다. (b) 클럭 초기화에서 멈췄다. (c) UART 배선(PA2/PA3)이 틀렸다. |
+| 확인 | UART뿐 아니라 GPIO 마커까지 전부 평탄하므로 주변장치 초기화 이전에 멈춘 것으로 좁혔다(c 배제). 실보드 `SystemClock_Config`는 HSE **바이패스**(ST-LINK MCO 8 MHz를 OSCIN으로 받음)를 쓰는데, Proteus 회로에는 OSCIN에 들어오는 클럭이 없다. 그러면 `HAL_RCC_OscConfig`가 HSERDY를 기다리다 타임아웃으로 `HAL_TIMEOUT`을 돌려주고 `Error_Handler`(인터럽트 끄고 무한 루프)로 들어간다. 교수님 예제는 HSI + PLL을 써서 이 문제가 없다. OSCIN에 8 MHz DCLOCK을 달아 보니 기동은 되지만 CPU 부하 경고(시뮬레이션이 실시간보다 크게 느림)가 떠 실습에 쓸 수 없었다. |
+| 원인 | 실보드 전용 클럭 설정(HSE 바이패스)을 외부 클럭이 없는 시뮬레이션 회로에 그대로 사용했다(가설 b). |
+| 조치 | PlatformIO에 `env:proteus`(`-DSIM_HSI`)를 추가했다. 이 빌드는 HSI 8 MHz /2 × 16 = **SYSCLK 64 MHz**로 기동하고, TIM1 ARR(3199)·TIM3 PSC(63)를 SYSCLK에서 계산해 PWM 20 kHz, ADC 트리거 1 kHz를 그대로 유지한다. 실보드 빌드(`env:nucleo_f103rb`)는 72 MHz, ARR 3599, PSC 71로 바뀌지 않는다. DCLOCK은 회로에서 지웠다. |
+| 결과 | (실습실 PC에서 확인 후 작성: 부팅 메시지 `SYSCLK=64000000`, `PWM: ... 20000 Hz`, `ADC: TIM3 TRGO 1000 Hz`가 찍히는지) |

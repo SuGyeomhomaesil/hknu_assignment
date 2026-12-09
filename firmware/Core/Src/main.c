@@ -23,6 +23,11 @@
  *   AHB /1 = 72MHz, APB1 /2 = 36MHz (APB1 타이머 x2 = 72MHz), APB2 /1 = 72MHz
  *   RCC->CR.HSEBYP = 1, HSEON = 1, RCC->CFGR.PLLSRC = 1, PLLMUL = 0111(x9), PPRE1 = 100, PPRE2 = 000, SW = 10
  *   FLASH->ACR.LATENCY = 2 (48MHz < SYSCLK <= 72MHz)
+ *
+ * Proteus 빌드 (PlatformIO env:proteus, -DSIM_HSI)
+ *   Proteus 회로에는 OSCIN 클럭이 없어 HSE 바이패스 기동이 실패한다 -> HSI 8MHz /2 x PLL16 = SYSCLK 64MHz (HSI 로 낼 수 있는 최대)
+ *   AHB /1 = 64MHz, APB1 /2 = 32MHz (타이머 x2 = 64MHz), APB2 /1 = 64MHz, ADC /6 = 10.67MHz
+ *   TIM1 ARR, TIM3 PSC 를 SYSCLK_HZ 에서 계산해 PWM 20kHz, TRGO 1kHz 를 그대로 유지한다
  */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
@@ -48,8 +53,15 @@ typedef enum { MODE_AUTO = 0, MODE_MANUAL = 1 } ctrl_mode_t;
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define PWM_ARR         3599U                /* TIM1: 72MHz / (0+1)(3599+1) = 20kHz */
+#ifdef SIM_HSI
+#define SYSCLK_HZ       64000000U            /* Proteus: HSI/2 x 16 */
+#else
+#define SYSCLK_HZ       72000000U            /* 실보드: HSE 바이패스 x 9 */
+#endif
+#define PWM_HZ          20000U
+#define PWM_ARR         (SYSCLK_HZ / PWM_HZ - 1U)   /* TIM1: 72MHz / (0+1)(3599+1) = 20kHz (Proteus: 3199) */
 #define PWM_PERIOD      (PWM_ARR + 1U)       /* 3600 카운트 = 듀티 분해능 1/3600 (약 11.8bit) */
+#define TIM3_PSC        (SYSCLK_HZ / 1000000U - 1U) /* TIM3: 타이머 클럭 -> 1MHz (실보드 71, Proteus 63) */
 
 #define N_CH            2U                   /* CH0(PA0) 제어 입력, CH1(PA1) PWM RC 되읽기 */
 #define N_SCAN_HALF     100U                 /* 반 버퍼당 스캔 수: 100 / 1kHz = 100ms 마다 콜백 */
@@ -367,6 +379,15 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
+#ifdef SIM_HSI
+  /* Proteus 전용: HSI 8MHz /2 = 4MHz x 16 = 64MHz (RCC->CFGR.PLLSRC = 0, PLLMUL = 1110) */
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI_DIV2;
+  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL16;
+#else
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
   RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
@@ -374,6 +395,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
+#endif
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -514,7 +536,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 3599;
+  htim1.Init.Period = PWM_ARR;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
@@ -538,7 +560,7 @@ static void MX_TIM1_Init(void)
     Error_Handler();
   }
   sConfigOC.OCMode = TIM_OCMODE_PWM1;
-  sConfigOC.Pulse = 1800;
+  sConfigOC.Pulse = PWM_PERIOD / 2U;
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCNPolarity = TIM_OCNPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
@@ -589,7 +611,7 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 1 */
   htim3.Instance = TIM3;
-  htim3.Init.Prescaler = 71;
+  htim3.Init.Prescaler = TIM3_PSC;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim3.Init.Period = 999;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
