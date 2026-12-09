@@ -87,6 +87,13 @@ void NMI_Handler(void)
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
+#ifdef SIM_HSI
+  /* Proteus: 모델이 지원하지 않는 레지스터 접근 등으로 HardFault 가 나면 원인 레지스터를 찍는다 */
+  sim_diag_hex("\r\n[SIM] HardFault CFSR=", SCB->CFSR);
+  sim_diag_hex(" HFSR=", SCB->HFSR);
+  sim_diag_hex(" BFAR=", SCB->BFAR);
+  sim_diag_puts("\r\n");
+#endif
 
   /* USER CODE END HardFault_IRQn 0 */
   while (1)
