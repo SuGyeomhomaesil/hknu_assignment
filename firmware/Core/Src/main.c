@@ -124,6 +124,41 @@ static void MX_IWDG_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+#ifdef SIM_HSI
+/* Proteus 부팅 추적: USART2 레지스터를 직접 써서 HAL 상태, 인터럽트, SysTick 과 무관하게 한 줄을 보낸다.
+ * 초기화 단계마다 "[SIM] ..." 을 찍어, 터미널에 마지막으로 나온 줄로 어디서 멈췄는지 알 수 있게 한다.
+ * 호출할 때마다 현재 PCLK1 로 BRR 을 다시 계산한다 (클럭 설정 전 8MHz, 후 32MHz) */
+void sim_diag_puts(const char *s)
+{
+  RCC->APB2ENR |= RCC_APB2ENR_IOPAEN;
+  RCC->APB1ENR |= RCC_APB1ENR_USART2EN;
+  (void)RCC->APB1ENR;
+  GPIOA->CRL = (GPIOA->CRL & ~(0xFUL << 8)) | (0xBUL << 8);          /* PA2: AF 푸시풀 50MHz */
+  uint32_t brr = (HAL_RCC_GetPCLK1Freq() + 57600U) / 115200U;
+  if (USART2->BRR != brr || !(USART2->CR1 & USART_CR1_UE)) {
+    USART2->CR1 = 0;
+    USART2->BRR = brr;
+    USART2->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
+  }
+  while (*s) {
+    while (!(USART2->SR & USART_SR_TXE)) { }
+    USART2->DR = (uint8_t)*s++;
+  }
+  while (!(USART2->SR & USART_SR_TC)) { }
+}
+
+void sim_diag_hex(const char *label, uint32_t v)
+{
+  char b[11] = "0x";
+  for (int i = 0; i < 8; i++) b[2 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 0xFU];
+  b[10] = 0;
+  sim_diag_puts(label);
+  sim_diag_puts(b);
+}
+#define SIM_STAGE(msg) sim_diag_puts("[SIM] " msg "\r\n")
+#else
+#define SIM_STAGE(msg) ((void)0)
+#endif
 /* 블로킹 printf: 부팅 메시지, 명령 응답 등 드물게 쓰는 출력용. 115200bps 에서 1문자 = 10bit = 86.8us
  * DMA 텔레메트리가 전송 중이면(gState != READY) 끝날 때까지 최대 20ms 기다린 뒤 보낸다 */
 static void uart_printf(const char *fmt, ...)
@@ -256,6 +291,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  SIM_STAGE("reset, HSI 8MHz -> SystemClock_Config");
   reset_csr = RCC->CSR;                      /* 리셋 원인 플래그 보관 후 지운다 (RCC->CSR.RMVF = 1) */
   __HAL_RCC_CLEAR_RESET_FLAGS();
   /* USER CODE END Init */
@@ -264,7 +300,10 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
+  SIM_STAGE("clock ok -> GPIO, DMA");
+#ifndef SIM_HSI
   __HAL_DBGMCU_FREEZE_IWDG();                /* DBGMCU->CR.DBG_IWDG_STOP = 1: 디버거로 멈췄을 때 리셋되지 않게 */
+#endif                                       /* Proteus 모델은 DBGMCU 를 지원하지 않을 수 있고, 디버거 정지도 없으므로 생략 */
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -431,6 +470,7 @@ static void MX_ADC1_Init(void)
 {
 
   /* USER CODE BEGIN ADC1_Init 0 */
+  SIM_STAGE("init ADC1");
 
   /* USER CODE END ADC1_Init 0 */
 
@@ -491,6 +531,7 @@ static void MX_IWDG_Init(void)
 {
 
   /* USER CODE BEGIN IWDG_Init 0 */
+  SIM_STAGE("init IWDG");
 
   /* USER CODE END IWDG_Init 0 */
 
@@ -522,6 +563,7 @@ static void MX_TIM1_Init(void)
 {
 
   /* USER CODE BEGIN TIM1_Init 0 */
+  SIM_STAGE("init TIM1");
 
   /* USER CODE END TIM1_Init 0 */
 
@@ -601,6 +643,7 @@ static void MX_TIM3_Init(void)
 {
 
   /* USER CODE BEGIN TIM3_Init 0 */
+  SIM_STAGE("init TIM3");
 
   /* USER CODE END TIM3_Init 0 */
 
@@ -648,6 +691,7 @@ static void MX_USART2_UART_Init(void)
 {
 
   /* USER CODE BEGIN USART2_Init 0 */
+  SIM_STAGE("init USART2");
 
   /* USER CODE END USART2_Init 0 */
 
@@ -818,6 +862,10 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* 클럭(HSE) 기동 실패 등 초기화 오류: 인터럽트를 끄고 멈춘다. 디버거로 호출 위치를 확인한다 */
   __disable_irq();
+#ifdef SIM_HSI
+  sim_diag_hex("\r\n[SIM] Error_Handler, called from ", (uint32_t)__builtin_return_address(0));
+  sim_diag_puts("\r\n");
+#endif
   while (1) {
   }
   /* USER CODE END Error_Handler_Debug */

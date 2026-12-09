@@ -55,6 +55,10 @@ void Error_Handler(void);
 void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
 
 /* USER CODE BEGIN EFP */
+#ifdef SIM_HSI
+void sim_diag_puts(const char *s);                 /* Proteus 부팅 추적 (main.c) */
+void sim_diag_hex(const char *label, uint32_t v);
+#endif
 
 /* USER CODE END EFP */
 
