@@ -125,4 +125,16 @@ AD2로 확인한 건은 그림 번호와 측정 조건(시간축, 전압축, 채
 | 확인 | UART뿐 아니라 GPIO 마커까지 전부 평탄하므로 주변장치 초기화 이전에 멈춘 것으로 좁혔다(c 배제). 실보드 `SystemClock_Config`는 HSE **바이패스**(ST-LINK MCO 8 MHz를 OSCIN으로 받음)를 쓰는데, Proteus 회로에는 OSCIN에 들어오는 클럭이 없다. 그러면 `HAL_RCC_OscConfig`가 HSERDY를 기다리다 타임아웃으로 `HAL_TIMEOUT`을 돌려주고 `Error_Handler`(인터럽트 끄고 무한 루프)로 들어간다. 교수님 예제는 HSI + PLL을 써서 이 문제가 없다. OSCIN에 8 MHz DCLOCK을 달아 보니 기동은 되지만 CPU 부하 경고(시뮬레이션이 실시간보다 크게 느림)가 떠 실습에 쓸 수 없었다. |
 | 원인 | 실보드 전용 클럭 설정(HSE 바이패스)을 외부 클럭이 없는 시뮬레이션 회로에 그대로 사용했다(가설 b). |
 | 조치 | PlatformIO에 `env:proteus`(`-DSIM_HSI`)를 추가했다. 이 빌드는 HSI 8 MHz /2 × 16 = **SYSCLK 64 MHz**로 기동하고, TIM1 ARR(3199)·TIM3 PSC(63)를 SYSCLK에서 계산해 PWM 20 kHz, ADC 트리거 1 kHz를 그대로 유지한다. 실보드 빌드(`env:nucleo_f103rb`)는 72 MHz, ARR 3599, PSC 71로 바뀌지 않는다. DCLOCK은 회로에서 지웠다. |
-| 결과 | (실습실 PC에서 확인 후 작성: 부팅 메시지 `SYSCLK=64000000`, `PWM: ... 20000 Hz`, `ADC: TIM3 TRGO 1000 Hz`가 찍히는지) |
+| 결과 | HSI 빌드로 바꿔도 여전히 무출력이었다. 아래 건 P2로 이어진다. |
+
+## 건 P2. HSI 빌드도 무출력 (복사한 Proteus 프로젝트 설정, DBGMCU 접근)
+
+| 항목 | 내용 |
+|---|---|
+| 날짜 / 환경 | 2026-12-09 / Proteus 8.13, `env:proteus` ELF |
+| 증상 | 클럭을 교수님 예제와 같은 HSI/2 × 16으로 바꿨는데도 터미널이 비어 있고 스코프 A~D가 모두 평탄했다(20 ms/div). |
+| 가설 | (a) Proteus 프로젝트 설정 문제. (b) 교수님 예제에 없는 초기화 코드(DBGMCU, IWDG, TIM1)를 모델이 처리하지 못한다. |
+| 확인 | 문제를 둘로 나눴다. ① 복사해서 고친 프로젝트(OSC Frequency 0 → 8 MHz, DCLOCK 추가 후 삭제 등)에 **교수님 예제 ELF**를 넣어도 무출력이었다. 반면 **손대지 않은 원본 `.pdsprj`**(OSC 0, Clock Scale 8 Times)에서는 교수님 ELF가 정상 출력했다. 따라서 복사본 설정이 하나의 원인이다(가설 a). ② 그 원본 회로에 우리 ELF를 넣으면 여전히 무출력이었다. 부팅 메시지 전에 실행되는 코드 중 교수님 예제에 없는 것은 `__HAL_DBGMCU_FREEZE_IWDG()`(DBGMCU->CR 쓰기), IWDG 초기화, TIM1 초기화였다. 멈춘 위치를 보려고 Proteus 빌드에만 USART2 레지스터 직접 출력으로 `[SIM] ...` 단계 표시와 Error_Handler·HardFault 출력을 넣고, 1순위 후보인 DBGMCU 쓰기를 Proteus 빌드에서 뺐다. |
+| 원인 | (a) 복사본 프로젝트의 설정 변경. (b) Proteus STM32F103 모델에서 DBGMCU 레지스터 쓰기가 처리되지 않아 부팅 메시지 전에 멈춘 것으로 판단한다. DBGMCU를 뺀 것 말고는 초기화 순서와 내용이 같은데 정상 동작했으므로 이 판단과 맞는다. |
+| 조치 | 원본 `.pdsprj`를 기준으로 쓰고 MCU 속성은 Program File만 바꾼다(OSC 0 유지, OSCIN에 아무것도 달지 않음). 펌웨어는 `SIM_HSI` 빌드에서 DBGMCU 쓰기를 생략한다. 이 기능은 디버거로 CPU를 멈췄을 때 IWDG를 세우는 것이라 시뮬레이션에는 필요 없다. `[SIM]` 단계 출력은 Proteus 빌드에만 남겨 둔다. |
+| 결과 | 원본 회로 + `env:proteus` ELF에서 텔레메트리가 100 ms마다 출력되었고(`t=0.5 … t=2.2, mode=A, ch0=1485, duty=44.9`), 스코프 A(PA8)에 PWM이 나왔다. |

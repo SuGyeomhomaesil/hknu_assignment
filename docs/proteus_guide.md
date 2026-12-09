@@ -23,15 +23,17 @@
 | USART2 | 115200 bps (HAL이 PCLK1로 BRR 계산) | 115200 bps |
 | IWDG | LSI, 0.5 s | 같음 |
 
+Proteus 빌드는 이 밖에 두 가지가 다르다. ① DBGMCU 레지스터 쓰기(`__HAL_DBGMCU_FREEZE_IWDG`)를 하지 않는다. Proteus 모델에서 이 쓰기 때문에 부팅 전에 멈췄다(`debug_log.md` 건 P2). ② 부팅 중 단계마다 터미널에 `[SIM] reset …`, `[SIM] init TIM1` 같은 줄을 찍는다. 시뮬레이션이 멈추면 **마지막 `[SIM]` 줄**이 멈춘 위치다. `Error_Handler`나 `HardFault` 줄이 나오면 그 내용도 같이 기록한다.
+
 PWM 듀티 분해능만 1/3600에서 1/3200으로 바뀌고, 기능과 주기는 같다. F103RB와 C8은 같은 medium-density라 레지스터·벡터·DMA 배정이 같고, 펌웨어 약 18 KB라 C8의 64 KB Flash에 들어간다.
 
 ## 2. 회로 만들기
 
-교수님 예제 `Examples/03_ADC/04_ADC_DMA_TimTrigger/STM32F103R_ArduinoPinmap.pdsprj`를 `proteus/proteus.pdsprj`로 복사해 시작하면 MCU(C8)와 전원 설정이 이미 되어 있다. 처음부터 만든다면 부품 `STM32F103C8`을 놓는다.
+교수님 예제 `Examples/03_ADC/04_ADC_DMA_TimTrigger/STM32F103R_ArduinoPinmap.pdsprj`를 **zip에서 새로 풀어** `proteus/proteus.pdsprj`로 복사해 시작하면 MCU(C8)와 전원 설정이 이미 되어 있다. 처음부터 만든다면 부품 `STM32F103C8`을 놓는다.
 
 | 부품 (Proteus 이름) | 연결 | 설정 |
 |---|---|---|
-| STM32F103C8 | - | Program File = `.pio/build/proteus/firmware.elf`, Crystal/Clock Frequency = 8 MHz. **OSCIN/OSCOUT에는 아무것도 달지 않는다**(DCLOCK 불필요) |
+| STM32F103C8 | - | Program File = `.pio/build/proteus/firmware.elf`. **나머지 속성은 원본 그대로 둔다**(OSC Frequency 0, Clock Scale 8 Times). OSCIN/OSCOUT에는 아무것도 달지 않는다(DCLOCK 불필요) |
 | VIRTUAL TERMINAL | RXD ← PA2, TXD → PA3 | 115200, 8 data, No parity, 1 stop |
 | OSCILLOSCOPE | A: PA8 (PWM), B: PB0 (샘플링 마커), C: PB10 (블록 마커), D: PA1 (RC) | - |
 | SIGNAL GENERATOR (또는 VSINE) | + → PA0, − → GND | 사인 2 Hz, 오프셋 1.65 V, 진폭 1 V (최대 0.65~2.65 V) |
