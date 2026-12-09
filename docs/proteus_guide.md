@@ -50,7 +50,7 @@ PWM 듀티 분해능만 1/3600에서 1/3200으로 바뀌고, 기능과 주기는
 | 가상 터미널 텔레메트리 | 100 ms마다 `t=..,mode=A,ch0=..` 한 줄 | `sim_terminal_telemetry.png` |
 | 오실로스코프 A (PA8) | 주기 50 µs(20 kHz), 듀티가 ch0에 따라 변함 | `sim_pwm_20khz.png` |
 | 오실로스코프 B (PB0) | 주기 2 ms 구형파 (엣지 간격 1 ms) | `sim_sampling_marker.png` |
-| 터미널에 `w` 입력 | 약 0.5 s 뒤 `reset cause: IWDG` | `sim_iwdg_reset.png` |
+| 터미널에 `w` 입력 | 다시 부팅되면 성공. **Proteus에서는 약 1.4 s 뒤 리셋되고 리셋 원인이 `POWER-ON`으로 나온다**(모델 한계, `debug_log.md` 건 P3). 시간과 원인은 실보드 값(492.6 ms, `IWDG`)을 기준으로 쓴다 | `sim_iwdg_reset.png` |
 
 오실로스코프 시간축: PWM은 20 µs/div, 마커는 1 ms/div 정도가 보기 좋다.
 

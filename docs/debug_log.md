@@ -138,3 +138,15 @@ AD2로 확인한 건은 그림 번호와 측정 조건(시간축, 전압축, 채
 | 원인 | (a) 복사본 프로젝트의 설정 변경. (b) Proteus STM32F103 모델에서 DBGMCU 레지스터 쓰기가 처리되지 않아 부팅 메시지 전에 멈춘 것으로 판단한다. DBGMCU를 뺀 것 말고는 초기화 순서와 내용이 같은데 정상 동작했으므로 이 판단과 맞는다. |
 | 조치 | 원본 `.pdsprj`를 기준으로 쓰고 MCU 속성은 Program File만 바꾼다(OSC 0 유지, OSCIN에 아무것도 달지 않음). 펌웨어는 `SIM_HSI` 빌드에서 DBGMCU 쓰기를 생략한다. 이 기능은 디버거로 CPU를 멈췄을 때 IWDG를 세우는 것이라 시뮬레이션에는 필요 없다. `[SIM]` 단계 출력은 Proteus 빌드에만 남겨 둔다. |
 | 결과 | 원본 회로 + `env:proteus` ELF에서 텔레메트리가 100 ms마다 출력되었고(`t=0.5 … t=2.2, mode=A, ch0=1485, duty=44.9`), 스코프 A(PA8)에 PWM이 나왔다. |
+
+## 건 P3. Proteus IWDG 시험: 리셋은 되지만 리셋 원인이 POWER-ON, 시간도 다름 (시뮬레이션 한계)
+
+| 항목 | 내용 |
+|---|---|
+| 날짜 / 환경 | 2026-12-09 / Proteus 8.13, 원본 `.pdsprj` + `env:proteus` ELF, 가상 터미널에서 `w` 입력 |
+| 증상 | `IWDG test: refresh stopped at t=23573 ms` 뒤에도 텔레메트리가 `t=24.9`까지 나온 다음 `[SIM] reset …`부터 다시 부팅했다. 그런데 부팅 메시지가 `reset cause: POWER-ON (CSR=0x0C000000)`였다. 실보드는 `reset cause: IWDG (CSR=0x24000000)`이다. |
+| 가설 | (a) 펌웨어의 리셋 원인 판별이 틀렸다. (b) Proteus 모델이 IWDG 리셋 때 RCC_CSR의 IWDGRSTF를 세우지 않는다. |
+| 확인 | CSR=0x0C000000은 PINRSTF(bit 26)와 PORRSTF(bit 27)만 1이고 IWDGRSTF(bit 29)는 0이다. `reset_cause_str()`는 IWDGRSTF를 가장 먼저 검사하므로, 비트가 섰다면 IWDG로 표시됐을 것이다. 같은 펌웨어가 실보드에서는 IWDG로 표시했다(건 8). 따라서 (a)는 배제된다. 리셋 시점은 리프레시 중단(23.573 s) 뒤 약 1.33~1.43 s(마지막 텔레메트리 24.9 s, 다음 줄 25.0 s 전)로, 설계값 0.5 s(LSI 30~60 kHz 범위에서 0.33~0.67 s)보다 길다. 이 값으로 역산한 f_LSI는 32 × 625 / 1.38 s ≈ 14.5 kHz로 실제 칩 범위를 벗어난다. |
+| 원인 | Proteus STM32F103 모델의 한계다. IWDG 만료 시 전체 리셋(POR+PIN)으로 처리하여 IWDGRSTF가 남지 않는다. 또 LSI 또는 IWDG의 타이밍을 실제와 다르게 모델링한다(가설 b). |
+| 조치 | 펌웨어는 고치지 않는다. 시뮬레이션에서는 "리프레시를 멈추면 리셋된다"는 동작만 확인하고, **타임아웃 시간과 리셋 원인은 실보드 측정값을 기준**으로 삼는다. |
+| 결과 | 기준 결과(실보드, 건 8): 마지막 리프레시 → 리셋 492.6 ms(설계 0.5 s 대비 −1.5 %), `reset cause: IWDG (CSR=0x24000000)`. Proteus는 리셋 발생만 확인(약 1.4 s, 리셋 원인 POWER-ON). 같은 화면에서 Proteus 부팅 메시지 `SYSCLK=64000000 Hz, PCLK1=32000000 Hz, PCLK2=64000000 Hz`, `PWM: TIM1_CH1(PA8) 20000 Hz, ARR=3199, CCR1=1600`, `ADC: TIM3 TRGO 1000 Hz`를 확인했다. |
