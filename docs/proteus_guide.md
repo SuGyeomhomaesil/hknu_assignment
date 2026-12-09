@@ -7,7 +7,7 @@
 
 ## 2. 회로 만들기
 
-교수님 예제 `Examples/03_ADC/04_ADC_DMA_TimTrigger/STM32F103R_ArduinoPinmap.pdsprj`를 `proteus/AdcPwmUart.pdsprj`로 복사해 시작하면 MCU(C8)와 전원 설정이 이미 되어 있다. 처음부터 만든다면 부품 `STM32F103C8`을 놓는다.
+교수님 예제 `Examples/03_ADC/04_ADC_DMA_TimTrigger/STM32F103R_ArduinoPinmap.pdsprj`를 `proteus/proteus.pdsprj`로 복사해 시작하면 MCU(C8)와 전원 설정이 이미 되어 있다. 처음부터 만든다면 부품 `STM32F103C8`을 놓는다.
 
 | 부품 (Proteus 이름) | 연결 | 설정 |
 |---|---|---|

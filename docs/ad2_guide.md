@@ -15,10 +15,12 @@
 | 2+ (스코프 C2) | A1 (PA1, CN8-2) | RC 되읽기 전압 |
 | 1−, 2− | GND | 스코프 기준 |
 | DIO 0 | A3 (PB0, CN8-4) | 샘플링 마커 |
-| DIO 1 | CN10-35 (PA2) | UART TX (VCP와 같은 선을 병렬로 본다) |
+| DIO 1 | CN10-35 (PA2) 또는 CN3 RX | UART TX (VCP와 같은 선을 병렬로 본다). **Arduino D1(TX)에는 PA2가 연결되어 있지 않다**(SB62/SB63 기본 개방, 디버깅 기록 건 4) |
 | DIO 2 | D6 (PB10, CN9-7) | 블록 마커 |
 | DIO 3 | CN10-11 (PA5) | LD2 |
 | ↓ (GND) | GND | 공통 GND |
+
+블록 마커(PB10, DIO2)는 Logic 10 kHz 이하, 200 ms/div로 보면 엣지 간격 100 ms가 보인다(`rb_ad2_block.png`).
 
 RC 필터: D7(PA8) ─ 10 kΩ ─┬─ A1(PA1), 1 µF ─ GND.
 
@@ -28,11 +30,11 @@ PC 터미널(PuTTY, Tera Term, PlatformIO Monitor): ST-LINK VCP 포트, 115200 8
 
 | 측정 | 장비 설정 | 기대값 | 캡처 이름 예 |
 |---|---|---|---|
-| PWM 주파수·듀티 | Scope C1, 10 µs/div, 1 V/div, 트리거 C1 상승 1.65 V, Measure: Frequency, Duty, Pos. Width | 20.00 kHz. 터미널에서 `2`, `5`, `8`을 보내 듀티 20/50/80 %, High 폭 10/25/40 µs | `ad2_pwm_d50.png` 등 |
-| 샘플링 주기 | Logic DIO0, Rate 1 MHz (버퍼 16K → 약 16 ms), 트리거 DIO0 엣지 | 주기 2.000 ms (엣지 간격 1.000 ms = 1 kHz) | `ad2_sampling.png` |
-| UART 프레임 | Logic DIO1, Rate 2 MHz(약 8 ms), Add → UART, 115200, 8 bit, No parity, 트리거 DIO1 하강 | 비트 폭 8.67 µs, 디코드 문자 `t=...` | `ad2_uart.png` |
-| 입력 신호 | Wavegen W1 + Scope C2로 W1과 함께 보기 | 텔레메트리 `min0`, `max0`가 약 650, 2650 mV | `ad2_input.png` |
-| RC 되읽기 | Scope C2 (PA1), 50 ms/div | MANUAL 50 %에서 약 1.65 V, `fb_err` ≈ 0 | `ad2_rc.png` |
+| PWM 주파수·듀티 | Scope C1, 10 µs/div, 1 V/div, 트리거 C1 상승 1.65 V, Measure: Frequency, Duty, Pos. Width | 20.00 kHz. 터미널에서 `2`, `5`, `8`을 보내 듀티 20/50/80 %, High 폭 10/25/40 µs | `rb_ad2_pwm_d20/d50/d80.png` |
+| 샘플링 주기 | Logic DIO0, Rate 1 MHz (버퍼 16K → 약 16 ms), 트리거 DIO0 엣지 | 주기 2.000 ms (엣지 간격 1.000 ms = 1 kHz) | `rb_ad2_sampling.png` |
+| UART 프레임 | Logic DIO1, Rate 2 MHz(약 8 ms), Add → UART, 115200, 8 bit, No parity, 트리거 DIO1 하강 | 비트 폭 8.67 µs, 디코드 문자 `t=...` | `rb_ad2_uart.png` |
+| 입력 신호 | Wavegen W1 + Scope C2로 W1과 함께 보기 | 텔레메트리 `min0`, `max0`가 약 650, 2650 mV | `rb_ad2_input_sine.png` |
+| RC 되읽기 | Scope C2 (PA1), 50 ms/div | MANUAL 50 %에서 약 1.65 V, `fb_err` ≈ 0 | `rb_ad2_rc.png` |
 
 ## 3. 디버깅·가산점용 측정 (실제 문제를 찾을 때)
 
