@@ -26,6 +26,9 @@ jobs:
           path: ~/.platformio
           key: pio-${{ hashFiles('firmware/platformio.ini') }}
       - run: pip install platformio
+      - name: Check user code stays inside USER CODE blocks (CubeMX regeneration)
+        working-directory: firmware
+        run: python tools/check_user_code.py
       - name: Build ${{ matrix.env }}
         working-directory: firmware
         run: |

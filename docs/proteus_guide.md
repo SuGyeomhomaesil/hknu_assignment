@@ -6,6 +6,17 @@
 2. PlatformIO 사이드바(개미 아이콘) → **Project Tasks → proteus → Build**를 누른다. 터미널에서는 `pio run -e proteus`.
 3. `firmware/.pio/build/proteus/firmware.elf`가 생긴다. **이 ELF를 Proteus에 넣는다.** 실보드용(`.pio/build/nucleo_f103rb/firmware.elf`)을 넣으면 안 된다.
 
+### 코드 위치 (CubeMX 재생성 대비)
+
+| 내용 | 위치 |
+|---|---|
+| HSI 64 MHz 클럭 설정 `SystemClock_Config_Sim()`, `[SIM]` 출력 함수 | `firmware/Core/Src/sim_proteus.c` (사용자 파일, CubeMX가 건드리지 않음) |
+| 클럭 함수 호출 (실보드 `SystemClock_Config()` / Proteus `SystemClock_Config_Sim()`) | `main.c` `USER CODE Init` 블록. `.ioc`에서 SystemClock_Config 호출 자동 생성을 껐다(Project Manager → Advanced Settings → Do Not Generate Function Call) |
+| TIM1 ARR 3199·CCR, TIM3 PSC 63 재설정 | `main.c` `USER CODE TIM1_Init 2`, `TIM3_Init 2` 블록 (`#ifdef SIM_HSI`) |
+| CubeMX 값(ARR 3599, PSC 71)과 계산 매크로 일치 검사 | `main.c` `USER CODE PD`의 `_Static_assert` (실보드 빌드) |
+
+CubeMX가 만드는 부분(`MX_TIMx_Init`, `SystemClock_Config`)은 `.ioc` 값 그대로(72 MHz 기준) 두었다. GitHub Actions가 두 빌드를 하고, `firmware/tools/check_user_code.py`로 사용자 식별자가 `USER CODE` 블록 밖에 없는지 검사한다.
+
 ### 왜 Proteus용 빌드가 따로 있나
 
 실보드는 HSE **바이패스**로 기동한다. Nucleo의 ST-LINK가 8 MHz 클럭(MCO)을 OSCIN에 넣어 주기 때문이다. Proteus 회로에는 이 클럭이 없어서 `HAL_RCC_OscConfig`가 HSE 준비를 기다리다 실패하고 `Error_Handler`에서 멈춘다(터미널 무출력, 모든 핀 평탄). OSCIN에 8 MHz DCLOCK을 달면 기동은 되지만 시뮬레이션이 실시간보다 크게 느려진다(CPU 부하 경고).
