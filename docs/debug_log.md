@@ -207,4 +207,4 @@ AD2로 확인한 건은 그림 번호와 측정 조건(시간축, 전압축, 채
 | 확인 | Proteus 빌드에만 진단 출력을 넣었다(PR 12). 클릭마다 `[SIM] src=B btn_irq=3 → 4`, `skip_level=0`이 찍혔다. 모드 변경 원인은 버튼(`B`)이었고, 클릭당 인터럽트는 한 번이며 뗄 때 인터럽트도 없었다. 따라서 (a)와 (b)는 배제된다. 그런데 한 번 토글했는데 결과가 AUTO였다. CI에서 `HAL_GPIO_EXTI_Callback`을 역어셈블해 보니, `mode = (mode == MODE_AUTO) ? MODE_MANUAL : MODE_AUTO;`가 `ldrb r3; clz r3, r3; lsrs r3, r3, #5; strb r3`로 컴파일되어 있었다. 이 식은 r3 = 0이면 CLZ = 32라서 1(MANUAL)이 되고, r3 = 1이면 CLZ = 31이라서 0(AUTO)이 되어야 한다. 관찰된 결과(0 → 0, 1 → 0)는 Proteus CM3 모델이 CLZ(0)을 32로 계산하지 않는다고 보면 정확히 맞는다. |
 | 원인 | Proteus STM32F103(CM3) 모델의 CLZ 명령 처리 문제로 판단한다(입력 0일 때 32가 아님). 실제 Cortex-M3는 CLZ(0) = 32라서 실보드에서는 문제가 없다. |
 | 조치 | 토글을 `mode = (ctrl_mode_t)((uint32_t)mode ^ 1U);`로 바꿨다. mode는 0/1만 가지므로 동작은 같고, CLZ 대신 EOR로 컴파일된다. 실보드에서도 같은 동작이다. |
-| 결과 | (Proteus에서 확인 후 작성: AUTO ↔ MANUAL이 클릭마다 바뀌는지, CI 역어셈블에 `eor`가 보이는지) |
+| 결과 | CI 역어셈블에서 해당 부분이 `ldrb r3; eor.w r3, r3, #1; strb r3`로 바뀐 것을 확인했다(두 빌드 모두). Proteus에서 버튼을 누를 때마다 `mode -> MANUAL` / `mode -> AUTO`가 번갈아 나오고 텔레메트리 `mode=`도 따라 바뀌었다(2026-12-10). 원인을 확인한 뒤 PR 12의 진단 출력(`[SIM] src=…`)과 눌림 상태 검사는 지웠다(뗄 때 인터럽트는 없었음, `skip_level=0`). |
