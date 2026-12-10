@@ -1,0 +1,40 @@
+# 펌웨어 빌드: main 에 push 하거나 Actions 탭에서 "Run workflow" 를 누르면
+# 실보드용(nucleo_f103rb)과 Proteus용(proteus) ELF/HEX 를 만들어 Artifacts 로 올린다.
+name: firmware
+
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  pull_request:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [nucleo_f103rb, proteus]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/platformio.ini') }}
+      - run: pip install platformio
+      - name: Build ${{ matrix.env }}
+        working-directory: firmware
+        run: |
+          pio run -e ${{ matrix.env }}
+          arm=$(ls -d ~/.platformio/packages/toolchain-gccarmnoneeabi/bin)
+          $arm/arm-none-eabi-objcopy -O ihex .pio/build/${{ matrix.env }}/firmware.elf .pio/build/${{ matrix.env }}/firmware.hex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.env }}
+          path: |
+            firmware/.pio/build/${{ matrix.env }}/firmware.elf
+            firmware/.pio/build/${{ matrix.env }}/firmware.hex
