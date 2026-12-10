@@ -814,7 +814,9 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
       return;
     }
     last = now;
-    mode = (mode == MODE_AUTO) ? MODE_MANUAL : MODE_AUTO;
+    /* AUTO(0) <-> MANUAL(1). (mode == AUTO) ? MANUAL : AUTO 로 쓰면 GCC -Os 가 CLZ + LSR #5 로 만드는데,
+     * Proteus CM3 모델에서 이 경로가 AUTO -> AUTO 로 계산되어 토글이 안 됐다 (디버깅 기록 건 P5). XOR 로 같은 동작 */
+    mode = (ctrl_mode_t)((uint32_t)mode ^ 1U);
 #ifdef SIM_HSI
     sim_mode_src = 'B';
 #endif
