@@ -104,6 +104,13 @@ static volatile adc_block_t blk;             /* DMA 콜백이 채우고 main 이
 static volatile uint8_t blk_ready;           /* 새 블록 도착 플래그 */
 static volatile ctrl_mode_t mode = MODE_AUTO; /* B1 으로 전환 */
 static volatile uint8_t mode_changed;
+#ifdef SIM_HSI
+static volatile uint32_t sim_btn_irq, sim_btn_skip_lvl, sim_btn_skip_deb;  /* Proteus 버튼 진단 */
+static volatile char sim_mode_src = '?';     /* 마지막 모드 변경 원인: B=버튼, a/m/0..9=UART 명령 */
+#define SIM_MODE_SRC(c) (sim_mode_src = (c))
+#else
+#define SIM_MODE_SRC(c) ((void)0)
+#endif
 static volatile uint16_t manual_ccr = PWM_PERIOD / 2U;  /* MANUAL 모드 듀티 (기본 50%) */
 
 static char tx_buf[TX_BUF_LEN];              /* DMA 전송 중에는 바꾸면 안 되므로 전용 버퍼 */
@@ -200,8 +207,8 @@ static void print_help(void)
 static void handle_cmd(char c)
 {
   switch (c) {
-  case 'a': case 'A': mode = MODE_AUTO;   mode_changed = 1; break;
-  case 'm': case 'M': mode = MODE_MANUAL; mode_changed = 1; break;
+  case 'a': case 'A': mode = MODE_AUTO;   mode_changed = 1; SIM_MODE_SRC(c); break;
+  case 'm': case 'M': mode = MODE_MANUAL; mode_changed = 1; SIM_MODE_SRC(c); break;
   case '+':
     manual_ccr = (manual_ccr + DUTY_STEP_CCR > PWM_ARR) ? PWM_ARR : manual_ccr + DUTY_STEP_CCR;
     uart_printf("manual ccr=%u\r\n", manual_ccr);
@@ -224,7 +231,7 @@ static void handle_cmd(char c)
   default:
     if (c >= '0' && c <= '9') {              /* '5' -> 50% */
       manual_ccr = (uint16_t)((c - '0') * DUTY_STEP_CCR);
-      if (mode != MODE_MANUAL) { mode = MODE_MANUAL; mode_changed = 1; }
+      if (mode != MODE_MANUAL) { mode = MODE_MANUAL; mode_changed = 1; SIM_MODE_SRC(c); }
       uart_printf("manual ccr=%u\r\n", manual_ccr);
     }
     break;
@@ -363,6 +370,10 @@ int main(void)
     if (mode_changed) {
       mode_changed = 0;
       uart_printf("mode -> %s\r\n", mode == MODE_AUTO ? "AUTO" : "MANUAL");
+#ifdef SIM_HSI
+      uart_printf("[SIM] src=%c btn_irq=%lu skip_level=%lu skip_debounce=%lu\r\n", sim_mode_src,
+                  (unsigned long)sim_btn_irq, (unsigned long)sim_btn_skip_lvl, (unsigned long)sim_btn_skip_deb);
+#endif
     }
 
     /* LD2: AUTO 1Hz 점멸, MANUAL 4Hz 점멸, IWDG 시험 중 계속 켜짐 */
@@ -789,10 +800,24 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
   static uint32_t last;
   if (GPIO_Pin == B1_Pin) {
+#ifdef SIM_HSI
+    /* Proteus: 모델이 뗄 때(상승 엣지)에도 인터럽트를 내는지 확인하고, 눌린 상태(Low)일 때만 토글한다.
+     * 실보드는 FTSR 만 켜져 있어 하강 엣지에서만 들어오므로 이 검사가 필요 없다 */
+    sim_btn_irq++;
+    if (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) != GPIO_PIN_RESET) { sim_btn_skip_lvl++; return; }
+#endif
     uint32_t now = HAL_GetTick();
-    if (now - last < BTN_DEBOUNCE_MS) return;
+    if (now - last < BTN_DEBOUNCE_MS) {
+#ifdef SIM_HSI
+      sim_btn_skip_deb++;
+#endif
+      return;
+    }
     last = now;
     mode = (mode == MODE_AUTO) ? MODE_MANUAL : MODE_AUTO;
+#ifdef SIM_HSI
+    sim_mode_src = 'B';
+#endif
     mode_changed = 1;
   }
 }
