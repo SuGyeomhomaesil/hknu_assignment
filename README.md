@@ -46,8 +46,8 @@ PA1 ← RC ─────┘        (PB0 마커)   (PB10 마커)      ├→ IW
 
 ## 시연 동영상
 
-- YouTube: (링크 추가 예정)
-- 공개 방식: (전체 공개 / 비공개 + 공유 중 선택)
+- YouTube: https://youtu.be/xL4EAeI4t-A
+- 공개 방식: 비공개 + sckim@hknu.kr 공유
 
 ## 저장소 구성
 
