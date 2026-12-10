@@ -1,6 +1,6 @@
 # 회로도
 
-Proteus 회로도를 PNG로 내보내(File → Export Graphics) 이 폴더에 `schematic.png`로 둔다. 실보드 배선은 아래와 같다.
+Proteus 회로도를 PNG로 내보내(File → Export Graphics) 이 폴더에 `proteus_schematic.png`로 둔다(RC 10 kΩ·1 µF, PC13 버튼 + 10 kΩ 풀업 포함). 실보드 배선은 아래와 같다.
 
 ```
  PA8 (D7) ──┬──────────────► AD2 1+  (PWM 20 kHz)
