@@ -35,6 +35,13 @@ jobs:
           pio run -e ${{ matrix.env }}
           arm=$(ls -d ~/.platformio/packages/toolchain-gccarmnoneeabi/bin)
           $arm/arm-none-eabi-objcopy -O ihex .pio/build/${{ matrix.env }}/firmware.elf .pio/build/${{ matrix.env }}/firmware.hex
+      - name: Disassemble button callback (record)
+        working-directory: firmware
+        run: |
+          arm=$(ls -d ~/.platformio/packages/toolchain-gccarmnoneeabi/bin)
+          $arm/arm-none-eabi-objdump -d .pio/build/${{ matrix.env }}/firmware.elf | sed -n '/<HAL_GPIO_EXTI_Callback>:/,/^$/p' > disasm.txt
+          cat disasm.txt
+          echo "::notice title=HAL_GPIO_EXTI_Callback (${{ matrix.env }})::$(sed ':a;N;$!ba;s/\n/%0A/g' disasm.txt)"
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.env }}
