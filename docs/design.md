@@ -31,6 +31,8 @@
 | DMA | 후보 ③ | DMA1 CH1, CH7 | - | AHB | DMA1_CH1 (1), DMA1_CH7 (2) | ADC 수집, UART 송신 |
 | IWDG | 후보 ④ | IWDG | - | LSI 40 kHz | 없음(리셋) | 파이프라인 감시 |
 
+클럭 값은 실보드(72 MHz) 기준이다. Proteus 빌드는 64 MHz이고, 분주값을 바꿔 같은 주파수를 낸다(5절 표).
+
 우선순위 근거: 샘플링 마커 지터를 줄이려고 TIM3을 가장 높게(0), 블록 처리(DMA1 CH1)를 다음(1), 통신(2), 버튼(3) 순서로 둔다. SysTick은 HAL 기본값 0.
 
 ## 3. 후보 장치 선택 근거
@@ -68,9 +70,10 @@
 | 항목 | 시뮬레이션 (STM32F103C8, Proteus) | 실보드 (STM32F103RB, Nucleo) |
 |---|---|---|
 | 패키지 / Flash | LQFP48 / 64 KB (펌웨어 약 18 KB라 충분) | LQFP64 / 128 KB |
-| 클럭원 | MCU 속성의 외부 클럭 8 MHz → PLL × 9 | HSE 바이패스(ST-LINK MCO 8 MHz) → PLL × 9 |
-| CubeMX 설정 | 같은 .ioc와 같은 ELF 사용 (핀 번호 동일) | AdcPwmUart.ioc (STM32F103RBTx) |
+| 클럭원 | HSI 8 MHz / 2 → PLL × 16 = **64 MHz** (회로에 외부 클럭이 없어 HSE를 쓸 수 없음) | HSE 바이패스(ST-LINK MCO 8 MHz) → PLL × 9 = 72 MHz |
+| CubeMX 설정 / 빌드 | 같은 .ioc, 별도 빌드 `env:proteus`(`-DSIM_HSI`): TIM1 ARR 3199, TIM3 PSC 63으로 PWM 20 kHz·트리거 1 kHz 유지, DBGMCU 쓰기 생략, 부팅 단계 `[SIM]` 출력 | AdcPwmUart.ioc (STM32F103RBTx), `env:nucleo_f103rb`: ARR 3599, PSC 71 |
 | UART 확인 | 가상 터미널 115200 8N1 | ST-LINK VCP + PC 터미널, AD2 로직 분석기 |
 | ADC 입력 | 신호 발생기(DC 1.65 V + 사인) 또는 가변저항 | AD2 W1 (오프셋 1.65 V, 진폭 ≤ 1.65 V) |
 | LD2, B1 | 외장 LED·버튼 부품을 같은 핀에 배치, B1 풀업 저항 추가 | 보드 내장 (B1은 보드 풀업) |
-| IWDG | 모델 있음, LSI 공칭값으로 동작 | 실제 LSI 편차(30~60 kHz) 반영 |
+| IWDG | 리셋은 되지만 0.9~1.4 s, 리셋 원인 POWER-ON으로 표시(모델 한계, 디버깅 기록 건 P3) | 실제 LSI 편차(30~60 kHz) 반영, 492.6 ms 측정 |
+| PWM 출력 극성 | TIM1 출력이 반전되어 듀티가 1 − D로 보임(모델 한계, 디버깅 기록 건 P4) | 정상(AD2 PosDuty 19.999 / 49.998 / 79.996 %) |

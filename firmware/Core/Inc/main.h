@@ -56,8 +56,13 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
 
 /* USER CODE BEGIN EFP */
 #ifdef SIM_HSI
-void sim_diag_puts(const char *s);                 /* Proteus 부팅 추적 (main.c) */
+/* Proteus 전용 빌드 (env:proteus, -DSIM_HSI). 구현은 Core/Src/sim_proteus.c */
+void SystemClock_Config_Sim(void);                 /* HSI/2 x16 = 64MHz */
+void sim_diag_puts(const char *s);                 /* USART2 레지스터 직접 출력 (부팅 추적) */
 void sim_diag_hex(const char *label, uint32_t v);
+#define SIM_STAGE(msg) sim_diag_puts("[SIM] " msg "\r\n")
+#else
+#define SIM_STAGE(msg) ((void)0)
 #endif
 
 /* USER CODE END EFP */

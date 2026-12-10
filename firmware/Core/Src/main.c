@@ -62,6 +62,11 @@ typedef enum { MODE_AUTO = 0, MODE_MANUAL = 1 } ctrl_mode_t;
 #define PWM_ARR         (SYSCLK_HZ / PWM_HZ - 1U)   /* TIM1: 72MHz / (0+1)(3599+1) = 20kHz (Proteus: 3199) */
 #define PWM_PERIOD      (PWM_ARR + 1U)       /* 3600 카운트 = 듀티 분해능 1/3600 (약 11.8bit) */
 #define TIM3_PSC        (SYSCLK_HZ / 1000000U - 1U) /* TIM3: 타이머 클럭 -> 1MHz (실보드 71, Proteus 63) */
+#ifndef SIM_HSI
+/* 실보드 값은 CubeMX(.ioc) 가 MX_TIMx_Init 에 쓰는 값과 같아야 한다. .ioc 를 바꾸면 여기서 빌드가 멈춘다 */
+_Static_assert(PWM_ARR == 3599U, "PWM_ARR != TIM1.Period(.ioc)");
+_Static_assert(TIM3_PSC == 71U, "TIM3_PSC != TIM3.Prescaler(.ioc)");
+#endif
 
 #define N_CH            2U                   /* CH0(PA0) 제어 입력, CH1(PA1) PWM RC 되읽기 */
 #define N_SCAN_HALF     100U                 /* 반 버퍼당 스캔 수: 100 / 1kHz = 100ms 마다 콜백 */
@@ -124,41 +129,6 @@ static void MX_IWDG_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-#ifdef SIM_HSI
-/* Proteus 부팅 추적: USART2 레지스터를 직접 써서 HAL 상태, 인터럽트, SysTick 과 무관하게 한 줄을 보낸다.
- * 초기화 단계마다 "[SIM] ..." 을 찍어, 터미널에 마지막으로 나온 줄로 어디서 멈췄는지 알 수 있게 한다.
- * 호출할 때마다 현재 PCLK1 로 BRR 을 다시 계산한다 (클럭 설정 전 8MHz, 후 32MHz) */
-void sim_diag_puts(const char *s)
-{
-  RCC->APB2ENR |= RCC_APB2ENR_IOPAEN;
-  RCC->APB1ENR |= RCC_APB1ENR_USART2EN;
-  (void)RCC->APB1ENR;
-  GPIOA->CRL = (GPIOA->CRL & ~(0xFUL << 8)) | (0xBUL << 8);          /* PA2: AF 푸시풀 50MHz */
-  uint32_t brr = (HAL_RCC_GetPCLK1Freq() + 57600U) / 115200U;
-  if (USART2->BRR != brr || !(USART2->CR1 & USART_CR1_UE)) {
-    USART2->CR1 = 0;
-    USART2->BRR = brr;
-    USART2->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
-  }
-  while (*s) {
-    while (!(USART2->SR & USART_SR_TXE)) { }
-    USART2->DR = (uint8_t)*s++;
-  }
-  while (!(USART2->SR & USART_SR_TC)) { }
-}
-
-void sim_diag_hex(const char *label, uint32_t v)
-{
-  char b[11] = "0x";
-  for (int i = 0; i < 8; i++) b[2 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 0xFU];
-  b[10] = 0;
-  sim_diag_puts(label);
-  sim_diag_puts(b);
-}
-#define SIM_STAGE(msg) sim_diag_puts("[SIM] " msg "\r\n")
-#else
-#define SIM_STAGE(msg) ((void)0)
-#endif
 /* 블로킹 printf: 부팅 메시지, 명령 응답 등 드물게 쓰는 출력용. 115200bps 에서 1문자 = 10bit = 86.8us
  * DMA 텔레메트리가 전송 중이면(gState != READY) 끝날 때까지 최대 20ms 기다린 뒤 보낸다 */
 static void uart_printf(const char *fmt, ...)
@@ -291,13 +261,18 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-  SIM_STAGE("reset, HSI 8MHz -> SystemClock_Config");
+  SIM_STAGE("reset, HSI 8MHz -> SystemClock_Config_Sim");
   reset_csr = RCC->CSR;                      /* 리셋 원인 플래그 보관 후 지운다 (RCC->CSR.RMVF = 1) */
   __HAL_RCC_CLEAR_RESET_FLAGS();
-  /* USER CODE END Init */
-
-  /* Configure the system clock */
+  /* 클럭 설정 호출은 USER CODE 안에서 한다 (.ioc: SystemClock_Config 호출 자동 생성 끔).
+   * 실보드: CubeMX 생성 SystemClock_Config() (HSE 바이패스 x9 = 72MHz)
+   * Proteus: SystemClock_Config_Sim() (HSI/2 x16 = 64MHz, sim_proteus.c) */
+#ifdef SIM_HSI
+  SystemClock_Config_Sim();
+#else
   SystemClock_Config();
+#endif
+  /* USER CODE END Init */
 
   /* USER CODE BEGIN SysInit */
   SIM_STAGE("clock ok -> GPIO, DMA");
@@ -418,15 +393,6 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-#ifdef SIM_HSI
-  /* Proteus 전용: HSI 8MHz /2 = 4MHz x 16 = 64MHz (RCC->CFGR.PLLSRC = 0, PLLMUL = 1110) */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI_DIV2;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL16;
-#else
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
   RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
@@ -434,7 +400,6 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
-#endif
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -578,7 +543,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = PWM_ARR;
+  htim1.Init.Period = 3599;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
@@ -602,7 +567,7 @@ static void MX_TIM1_Init(void)
     Error_Handler();
   }
   sConfigOC.OCMode = TIM_OCMODE_PWM1;
-  sConfigOC.Pulse = PWM_PERIOD / 2U;
+  sConfigOC.Pulse = 1800;
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCNPolarity = TIM_OCNPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
@@ -624,6 +589,13 @@ static void MX_TIM1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN TIM1_Init 2 */
+#ifdef SIM_HSI
+  /* Proteus(64MHz): 위 CubeMX 값(72MHz 기준 ARR 3599, CCR 1800)을 20kHz 가 되도록 바꾼다 */
+  __HAL_TIM_SET_AUTORELOAD(&htim1, PWM_ARR);                   /* ARR = 3199, htim1.Init.Period 도 갱신 */
+  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, PWM_PERIOD / 2U);
+  htim1.Instance->EGR = TIM_EGR_UG;                            /* 프리로드(ARR, CCR1) 즉시 반영 */
+  __HAL_TIM_CLEAR_FLAG(&htim1, TIM_FLAG_UPDATE);
+#endif
   /* TIM1 (APB2 = 72MHz, x1): PSC = 0 -> 72MHz, ARR = 3599 -> f_PWM = 72MHz / 3600 = 20kHz
    *   TIM1->CCMR1.OC1M = 110 (PWM 모드 1: CNT < CCR1 이면 High), OC1PE = 1 (CCR 프리로드, 다음 주기 반영)
    *   TIM1->CR1.ARPE = 1, TIM1->CCER.CC1E = 1, CC1P = 0 (High 활성)
@@ -654,7 +626,7 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 1 */
   htim3.Instance = TIM3;
-  htim3.Init.Prescaler = TIM3_PSC;
+  htim3.Init.Prescaler = 71;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim3.Init.Period = 999;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
@@ -675,6 +647,13 @@ static void MX_TIM3_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN TIM3_Init 2 */
+#ifdef SIM_HSI
+  /* Proteus(64MHz): PSC 71 -> 63 으로 바꿔 타이머 클럭 1MHz, TRGO 1kHz 유지 */
+  __HAL_TIM_SET_PRESCALER(&htim3, TIM3_PSC);
+  htim3.Init.Prescaler = TIM3_PSC;
+  htim3.Instance->EGR = TIM_EGR_UG;                            /* PSC 는 업데이트 때 반영되므로 즉시 적용 (ADC 는 아직 꺼져 있음) */
+  __HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE);               /* UIE 를 켤 때 바로 인터럽트가 나지 않게 */
+#endif
   /* TIM3 (APB1 = 36MHz, APB1 분주 /2 이므로 타이머 클럭 x2 = 72MHz)
    *   PSC = 71 -> 1MHz, ARR = 999 -> 72MHz / (72 x 1000) = 1kHz 업데이트 이벤트
    *   TIM3->CR2.MMS = 010 (업데이트 -> TRGO -> ADC1 외부 트리거). 트리거 1회에 CH0, CH1 스캔 -> 채널당 1kHz */

@@ -60,7 +60,16 @@ PA1 ← RC ─────┘        (PB0 마커)   (PB10 마커)      ├→ IW
 
 ## 빌드
 
-VS Code + PlatformIO에서 `firmware/`를 열고 Build / Upload. 결과물은 `firmware/.pio/build/nucleo_f103rb/firmware.elf`(Proteus에도 같은 파일을 넣는다). CubeMX로 다시 생성할 때는 `AdcPwmUart.ioc`를 열고 Generate한다.
+VS Code + PlatformIO에서 `firmware/`를 연다. 빌드 환경은 두 개다.
+
+| 환경 | 용도 | 클럭 | 결과물 |
+|---|---|---|---|
+| `nucleo_f103rb` | 실보드 Build / Upload | HSE 바이패스 × 9 = 72 MHz | `firmware/.pio/build/nucleo_f103rb/firmware.elf` |
+| `proteus` (`-DSIM_HSI`) | Proteus 시뮬레이션 | HSI / 2 × 16 = 64 MHz (회로에 외부 클럭 없음) | `firmware/.pio/build/proteus/firmware.elf` |
+
+두 빌드 모두 PWM 20 kHz, ADC 트리거 1 kHz, UART 115200 bps로 같다. Proteus 빌드에서 다른 점은 [docs/proteus_guide.md](docs/proteus_guide.md) 1절에 있다. `proteus/AdcPwmUart.pdsprj`의 Program File은 상대경로 `..\firmware\.pio\build\proteus\firmware.elf`라서, 저장소를 어디에 받아도 `proteus` 빌드 후 바로 열 수 있다. PlatformIO가 없으면 GitHub Actions의 `firmware` 실행 결과 Artifacts(`firmware-proteus`)에서 ELF를 받아 같은 경로에 둔다.
+
+CubeMX로 다시 생성할 때는 `AdcPwmUart.ioc`를 열고 Generate한다. 사용자 코드와 Proteus용 설정은 모두 `USER CODE` 블록 안에 있어 재생성 후에도 남는다(CI가 블록 밖 수정 여부를 검사한다).
 
 ## 알려진 한계
 
