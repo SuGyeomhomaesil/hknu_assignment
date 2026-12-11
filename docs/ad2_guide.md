@@ -40,7 +40,7 @@ PC 터미널(PuTTY, Tera Term, PlatformIO Monitor): ST-LINK VCP 포트, 115200 8
 
 | 목적 | 방법 |
 |---|---|
-| IWDG 타임아웃 | Logic DIO0(PB0) + DIO2(PB10), Rate 10 kHz(버퍼 약 1.6 s), 트리거 DIO2 상승. 터미널에 `w` → 마지막 PB10 토글(마지막 리프레시)부터 PB0 토글이 멈추는 순간까지 = t_out. f_LSI = 32 × 625 / t_out로 LSI를 역산해 30~60 kHz 범위인지 본다 |
+| IWDG 타임아웃 | Logic DIO0(PB0) + DIO2(PB10), Rate 10 kHz(버퍼 약 1.6 s), 트리거 DIO2 상승. 터미널에 `w` → `w` 직전 마지막 PB10 토글(마지막 리프레시)부터 PB0 토글이 멈추는 순간까지 = t_out. `w` 이후 PB10은 High로 고정되므로 그 상승 엣지(시험 시작)에 커서를 두면 마지막 리프레시까지의 수 ms가 빠진다. f_LSI = 32 × 625 / t_out로 LSI를 역산해 30~60 kHz 범위인지 본다 |
 | 샘플링 지터 | Logic DIO0, Rate 10 MHz, 여러 번 캡처해 엣지 간격 최소·최대 비교. TIM3 우선순위를 바꾸기 전·후 비교 |
 | 메인 루프 블로킹 | `[연계]` 커밋(블로킹 UART)과 `[DMA]` 커밋(DMA UART)에서 UART 프레임 사이 간격, PB10 대비 전송 시작 지연을 비교 |
 | 클럭 확인 | `[설정]` 커밋 펌웨어에서 LD2(DIO3) 주기 = 1.000 s인지. 다르면 SYSCLK 비율이 틀린 것 |
